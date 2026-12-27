@@ -14,8 +14,34 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Setup Android SDK 35
+        run: |
+          set -eo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager tidak ditemukan di $SDK_ROOT"
+            exit 1
+          fi
+          echo "Memakai sdkmanager: $SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          PACKAGES=()
+          [ -d "$SDK_ROOT/platform-tools" ] || PACKAGES+=("platform-tools")
+          [ -d "$SDK_ROOT/platforms/android-35" ] || PACKAGES+=("platforms;android-35")
+          [ -d "$SDK_ROOT/build-tools/35.0.0" ] || PACKAGES+=("build-tools;35.0.0")
+          if [ ${#PACKAGES[@]} -gt 0 ]; then
+            echo "Menginstal paket SDK: ${PACKAGES[*]}"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES[@]}"
+          else
+            echo "Semua paket Android SDK 35 sudah tersedia."
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
