@@ -2,6 +2,10 @@ package com.markali.space
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
@@ -14,12 +18,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -50,9 +54,8 @@ import com.markali.space.presentation.theme.MarkaliColors
 import com.markali.space.presentation.theme.MarkaliTheme
 
 class MainActivity : ComponentActivity() {
-    private val vm: MainViewModel by viewModels {
-        val app = application as MarkaliSpaceApp
-        MainViewModel.Factory(app.container)
+    private val viewModel: MainViewModel by viewModels {
+        MainViewModel.Factory((application as MarkaliSpaceApp).container)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,65 +63,32 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MarkaliTheme {
-                MarkaliSpaceRoot(vm)
+                MarkaliSpaceRoot(viewModel)
             }
         }
     }
 }
 
-@Composable
-private fun MarkaliBottomBar(
-    current: Destination,
-    onSelect: (Destination) -> Unit
-) {
-    val itemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = MarkaliColors.EmeraldBright,
-        selectedTextColor = MarkaliColors.EmeraldBright,
-        indicatorColor = MarkaliColors.EmeraldDim,
-        unselectedIconColor = MarkaliColors.TextMuted,
-        unselectedTextColor = MarkaliColors.TextMuted
-    )
-
-    NavigationBar(containerColor = MarkaliColors.Surface) {
-        for (tab in Destination.entries) {
-            NavigationBarItem(
-                selected = current == tab,
-                onClick = { onSelect(tab) },
-                icon = { Icon(imageVector = tab.icon, contentDescription = tab.label) },
-                label = { Text(text = tab.label) },
-                colors = itemColors
-            )
-        }
-    }
+private fun copyTextToClipboard(ctx: Context, label: String, text: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
-@Composable
-private fun ActiveNetworkStrip(
-    vpnConnected: Boolean,
-    dnsServer: String,
-    proxyRunning: Boolean,
-    proxyPort: Int
-) {
-    AnimatedVisibility(visible = vpnConnected || proxyRunning) {
-        val segments = mutableListOf<String>()
-        if (vpnConnected) segments.add("VPN aktif ($dnsServer)")
-        if (proxyRunning) segments.add("Proxy :$proxyPort")
-
-        Text(
-            text = segments.joinToString(" • "),
-            style = MaterialTheme.typography.labelSmall,
-            color = MarkaliColors.EmeraldBright,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-        )
+private fun sharePlainText(ctx: Context, text: String) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
     }
+    val chooser = Intent.createChooser(send, "Bagikan Script User Baru").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    ctx.startActivity(chooser)
 }
 
 @Composable
 private fun MarkaliSpaceRoot(vm: MainViewModel) {
-    val context = LocalContext.current
-    val snackbars = remember { SnackbarHostState() }
+    val ctx = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val selectedTab by vm.selectedTab.collectAsStateWithLifecycle()
     val appsSubTab by vm.appsSubTab.collectAsStateWithLifecycle()
@@ -127,7 +97,7 @@ private fun MarkaliSpaceRoot(vm: MainViewModel) {
     val waStatuses by vm.whatsAppStatuses.collectAsStateWithLifecycle()
     val environment by vm.environment.collectAsStateWithLifecycle()
     val profiles by vm.profiles.collectAsStateWithLifecycle()
-    val profileApps by vm.profileApps.collectAsStateWithLifecycle()
+    val profileAppEntries by vm.profileAppEntries.collectAsStateWithLifecycle()
     val vpnConfigs by vm.vpnConfigs.collectAsStateWithLifecycle()
     val vpnState by vm.vpnState.collectAsStateWithLifecycle()
     val proxies by vm.proxies.collectAsStateWithLifecycle()
@@ -138,103 +108,96 @@ private fun MarkaliSpaceRoot(vm: MainViewModel) {
     val showSystemApps by vm.showSystemApps.collectAsStateWithLifecycle()
     val defaultDns by vm.defaultDns.collectAsStateWithLifecycle()
     val diagnosticsText by vm.diagnosticsText.collectAsStateWithLifecycle()
-    val banner by vm.bannerMessage.collectAsStateWithLifecycle()
+    val bannerMessage by vm.bannerMessage.collectAsStateWithLifecycle()
 
-    var queuedVpn by remember { mutableStateOf<VpnConfigurationEntity?>(null) }
+    var pendingVpn by remember { mutableStateOf<VpnConfigurationEntity?>(null) }
 
-    val notificationPermission = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) {}
-
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
-    val vpnPermission = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            vm.connectVpn(queuedVpn)
+    val vpnPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            vm.connectVpn(pendingVpn)
         } else {
             vm.notifyMessage("Izin VPN ditolak pengguna.")
         }
     }
 
-    val adminOrProvisionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
+    val provisionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         vm.refreshAll()
     }
 
-    val configPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val body = context.contentResolver
-                .openInputStream(uri)
-                ?.bufferedReader()
-                ?.use { reader -> reader.readText() }
-                .orEmpty()
-            val label = uri.lastPathSegment
-                ?.substringAfterLast('/')
-                ?.substringBeforeLast('.')
-                ?.ifBlank { null }
-                ?: "Imported VPN"
-            vm.importVpnConfigText(label, body)
-        }.onFailure { err ->
-            vm.notifyMessage("Gagal membaca file konfigurasi: ${err.message}")
+    val importVpnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported VPN"
+                vm.importVpnConfigText(name, text)
+            }.onFailure {
+                vm.notifyMessage("Gagal membaca file konfigurasi: ${it.message}")
+            }
         }
     }
 
-    LaunchedEffect(banner) {
-        val text = banner ?: return@LaunchedEffect
-        snackbars.showSnackbar(text)
-        vm.clearBanner()
+    LaunchedEffect(bannerMessage) {
+        bannerMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            vm.clearBanner()
+        }
     }
 
-    val launchVpn: (VpnConfigurationEntity?) -> Unit = { config ->
-        val askIntent = VpnService.prepare(context)
-        if (askIntent != null) {
-            queuedVpn = config
-            vpnPermission.launch(askIntent)
+    fun requestVpnConnect(cfg: VpnConfigurationEntity?) {
+        val prepareIntent = VpnService.prepare(ctx)
+        if (prepareIntent != null) {
+            pendingVpn = cfg
+            vpnPermLauncher.launch(prepareIntent)
         } else {
-            vm.connectVpn(config)
+            vm.connectVpn(cfg)
         }
     }
 
     Scaffold(
         containerColor = MarkaliColors.Bg,
-        snackbarHost = { SnackbarHost(hostState = snackbars) },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            MarkaliBottomBar(
-                current = selectedTab,
-                onSelect = { dest -> vm.navigate(dest) }
-            )
+            NavigationBar(containerColor = MarkaliColors.Surface) {
+                Destination.entries.forEach { dest ->
+                    NavigationBarItem(
+                        selected = selectedTab == dest,
+                        onClick = { vm.navigate(dest) },
+                        icon = { Icon(dest.icon, contentDescription = dest.label) },
+                        label = { Text(dest.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MarkaliColors.EmeraldBright,
+                            selectedTextColor = MarkaliColors.EmeraldBright,
+                            indicatorColor = MarkaliColors.EmeraldDim,
+                            unselectedIconColor = MarkaliColors.TextMuted,
+                            unselectedTextColor = MarkaliColors.TextMuted
+                        )
+                    )
+                }
+            }
         }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            ActiveNetworkStrip(
-                vpnConnected = vpnState.connected,
-                dnsServer = vpnState.dnsServer,
-                proxyRunning = proxyState.running,
-                proxyPort = proxyState.localPort
-            )
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            AnimatedVisibility(visible = vpnState.connected || proxyState.running) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    val msg = buildList {
+                        if (vpnState.connected) add("VPN aktif (${vpnState.dnsServer})")
+                        if (proxyState.running) add("Proxy :${proxyState.localPort}")
+                    }.joinToString(" • ")
+                    Text(msg, color = MarkaliColors.EmeraldBright)
+                }
+            }
 
-            Crossfade(targetState = selectedTab, label = "tab_fade") { active ->
-                when (active) {
+            Crossfade(targetState = selectedTab, label = "main_nav") { dest ->
+                when (dest) {
                     Destination.HOME -> HomeScreen(
                         device = deviceInfo,
                         environment = environment,
@@ -242,12 +205,9 @@ private fun MarkaliSpaceRoot(vm: MainViewModel) {
                         vpn = vpnState,
                         proxy = proxyState,
                         sessions = sessions,
-                        onRefresh = { vm.refreshAll() },
-                        onNavigate = { target, appSub, netSub ->
-                            vm.navigate(target, appSub, netSub)
-                        }
+                        onRefresh = vm::refreshAll,
+                        onNavigate = { target, appSub, netSub -> vm.navigate(target, appSub, netSub) }
                     )
-
                     Destination.APPS -> AppsScreen(
                         subTab = appsSubTab,
                         onSelectSubTab = vm::setAppsSubTab,
@@ -255,38 +215,56 @@ private fun MarkaliSpaceRoot(vm: MainViewModel) {
                         whatsAppStatuses = waStatuses,
                         showSystemApps = showSystemApps,
                         onToggleSystem = vm::toggleShowSystemApps,
-                        onRefresh = { vm.refreshAppsAndWhatsApp() },
+                        onRefresh = vm::refreshAppsAndWhatsApp,
                         onLaunch = vm::launchPackage,
                         onOpenDetails = vm::openAppDetails,
                         onOpenUrl = vm::openOfficialUrl
                     )
-
                     Destination.SPACE -> SpaceScreen(
                         environment = environment,
                         profiles = profiles,
-                        profileApps = profileApps,
-                        onRefresh = { vm.refreshAll() },
+                        profileAppEntries = profileAppEntries,
+                        onRefresh = vm::refreshAll,
                         onRequestProvision = {
-                            runCatching {
-                                adminOrProvisionLauncher.launch(vm.provisionIntent())
-                            }.onFailure { err ->
-                                vm.notifyMessage("Provisioning tidak tersedia: ${err.message}")
-                            }
+                            runCatching { provisionLauncher.launch(vm.provisionIntent()) }
+                                .onFailure { vm.notifyMessage("Provisioning tidak tersedia: ${it.message}") }
                         },
                         onRequestAdmin = {
-                            runCatching {
-                                adminOrProvisionLauncher.launch(vm.adminActivationIntent())
-                            }.onFailure { err ->
-                                vm.notifyMessage("Aktivasi Device Admin gagal: ${err.message}")
-                            }
+                            runCatching { provisionLauncher.launch(vm.adminActivationIntent()) }
+                                .onFailure { vm.notifyMessage("Aktivasi Device Admin gagal: ${it.message}") }
                         },
                         onCreateProfile = vm::createLocalProfileRecord,
+                        onCreateNativeUser = vm::createNativeSecondaryUser,
+                        onSwitchUser = vm::switchToSystemUser,
+                        onRemoveUser = vm::removeSystemUser,
+                        onLaunchProfileApp = vm::launchAppInProfile,
+                        onLaunchPackageInProfile = vm::launchPackageInProfile,
+                        onOpenUserSettings = vm::openUserSettings,
+                        onOpenDevSettings = vm::openDeveloperSettings,
+                        onOpenAccountsSettings = vm::openAccountsSettings,
+                        onCopyText = { label, text ->
+                            runCatching {
+                                copyTextToClipboard(ctx, label, text)
+                                vm.logAdbCommandAction("COPY_CMD", label)
+                                vm.notifyMessage("$label disalin ke clipboard — paste di Termux.")
+                            }.onFailure {
+                                vm.notifyMessage("Gagal menyalin: ${it.message}")
+                            }
+                        },
+                        onShareText = { text ->
+                            runCatching {
+                                sharePlainText(ctx, text)
+                                vm.logAdbCommandAction("SHARE_CMD", "Script User Baru")
+                            }.onFailure {
+                                vm.notifyMessage("Gagal membagikan: ${it.message}")
+                            }
+                        },
                         onInspectProfile = vm::inspectProfile,
                         onDeleteProfile = vm::deleteProfileRecord,
                         onResetAppData = vm::resetProfileAppData,
+                        onSetAppHidden = vm::setManagedAppHidden,
                         onWipeWorkProfile = vm::wipeManagedProfile
                     )
-
                     Destination.NETWORK -> NetworkScreen(
                         subTab = networkSubTab,
                         onSelectSubTab = vm::setNetworkSubTab,
@@ -297,11 +275,9 @@ private fun MarkaliSpaceRoot(vm: MainViewModel) {
                         autoReconnect = autoReconnect,
                         proxyState = proxyState,
                         proxies = proxies,
-                        onConnectVpn = launchVpn,
+                        onConnectVpn = { requestVpnConnect(it) },
                         onDisconnectVpn = vm::disconnectVpn,
-                        onImportVpnFile = {
-                            configPicker.launch(arrayOf("text/*", "application/json", "*/*"))
-                        },
+                        onImportVpnFile = { importVpnLauncher.launch(arrayOf("text/*", "application/json", "*/*")) },
                         onSaveVpn = vm::saveVpnProfile,
                         onDeleteVpn = vm::deleteVpnProfile,
                         onRunDiagnostics = vm::runVpnDiagnostics,
@@ -311,14 +287,13 @@ private fun MarkaliSpaceRoot(vm: MainViewModel) {
                         onStartProxy = vm::startProxyRelay,
                         onStopProxy = vm::stopProxyRelay
                     )
-
                     Destination.SETTINGS -> SettingsScreen(
                         device = deviceInfo,
                         autoReconnect = autoReconnect,
                         showSystemApps = showSystemApps,
                         defaultDns = defaultDns,
                         sessionCount = sessions.size,
-                        onRefresh = { vm.refreshAll() },
+                        onRefresh = vm::refreshAll,
                         onToggleAutoReconnect = vm::toggleAutoReconnect,
                         onToggleSystemApps = vm::toggleShowSystemApps,
                         onSaveDns = vm::saveDefaultDns,

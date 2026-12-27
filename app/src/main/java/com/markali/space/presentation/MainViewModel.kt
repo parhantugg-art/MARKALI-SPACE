@@ -17,6 +17,7 @@ import com.markali.space.data.local.entities.SettingsEntity
 import com.markali.space.data.local.entities.VpnConfigurationEntity
 import com.markali.space.domain.DeviceInfoSnapshot
 import com.markali.space.domain.EnvironmentSnapshot
+import com.markali.space.domain.ProfileAppEntry
 import com.markali.space.domain.ProxyRuntimeState
 import com.markali.space.domain.VpnRuntimeState
 import com.markali.space.domain.WhatsAppStatus
@@ -78,6 +79,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val _profileApps = MutableStateFlow<List<String>>(emptyList())
     val profileApps: StateFlow<List<String>> = _profileApps.asStateFlow()
 
+    private val _profileAppEntries = MutableStateFlow<List<ProfileAppEntry>>(emptyList())
+    val profileAppEntries: StateFlow<List<ProfileAppEntry>> = _profileAppEntries.asStateFlow()
+
     private val _deviceInfo = MutableStateFlow(deviceProvider.read("Memuat..."))
     val deviceInfo: StateFlow<DeviceInfoSnapshot> = _deviceInfo.asStateFlow()
 
@@ -124,9 +128,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun refreshAll() {
         viewModelScope.launch(Dispatchers.IO) {
             val env = envMgr.inspect()
+            val entries = envMgr.listProfileAppEntries()
             _environment.value = env
             _deviceInfo.value = deviceProvider.read(env.statusText)
-            _profileApps.value = envMgr.listProfileApps()
+            _profileAppEntries.value = entries
+            _profileApps.value = entries.map { "${it.userLabel}: ${it.label} (${it.packageName})" }
             repo.saveEnvironment(
                 EnvironmentEntity(
                     envId = "primary",
@@ -193,7 +199,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         appMgr.openUrl(url).onFailure { _bannerMessage.value = it.message }
     }
 
-    // ---- Environment & Profiles ----
+    // ---- Environment, Multi-User & Profiles ----
     fun provisionIntent(): Intent = envMgr.createProvisionIntent()
     fun adminActivationIntent(): Intent = envMgr.createAdminActivationIntent()
 
@@ -203,22 +209,133 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             return
         }
         viewModelScope.launch {
-            val id = repo.createProfile("primary", name, type)
+            val id = repo.createProfile("primary", name, type.ifBlank { "LOCAL_LABEL" })
             repo.setActiveProfile(id)
             repo.logSession("SPACE", "CREATE_PROFILE", "$name ($type)", "OK")
-            _bannerMessage.value = "Profil \"$name\" dibuat di database lokal."
+            _bannerMessage.value = "Catatan profil \"$name\" disimpan di database lokal."
+        }
+    }
+
+    fun createNativeSecondaryUser(name: String, skipSetup: Boolean, leaveSystemApps: Boolean) {
+        if (name.isBlank()) {
+            _bannerMessage.value = "Nama user baru wajib diisi."
+            return
+        }
+        _bannerMessage.value = "Membuat user Android \"$name\"..."
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = envMgr.createSecondaryUser(name, skipSetup, leaveSystemApps)
+            res.onSuccess { serial ->
+                val id = repo.createProfile("primary", name.trim(), "SECONDARY_USER:#$serial")
+                repo.setActiveProfile(id)
+                repo.logSession("SPACE", "CREATE_USER_NATIVE", "${name.trim()} (#$serial)", "OK")
+                _bannerMessage.value = "User baru \"${name.trim()}\" berhasil dibuat (Serial #$serial)!"
+                refreshAll()
+            }.onFailure {
+                repo.logSession("SPACE", "CREATE_USER_NATIVE", it.message ?: "Gagal", "BLOCKED")
+                _bannerMessage.value = it.message ?: "Gagal membuat user baru."
+            }
+        }
+    }
+
+    fun switchToSystemUser(userSerial: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            envMgr.switchToUser(userSerial)
+                .onSuccess {
+                    repo.logSession("SPACE", "SWITCH_USER", "Serial #$userSerial", "OK")
+                    _bannerMessage.value = "Berpindah ke User #$userSerial..."
+                }
+                .onFailure {
+                    _bannerMessage.value = it.message ?: "Gagal berpindah user."
+                }
+        }
+    }
+
+    fun removeSystemUser(userSerial: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            envMgr.removeSecondaryUser(userSerial)
+                .onSuccess {
+                    repo.logSession("SPACE", "REMOVE_USER", "Serial #$userSerial", "OK")
+                    _bannerMessage.value = "User #$userSerial dihapus."
+                    refreshAll()
+                }
+                .onFailure {
+                    _bannerMessage.value = it.message ?: "Gagal menghapus user #$userSerial."
+                }
+        }
+    }
+
+    fun launchAppInProfile(entry: ProfileAppEntry) {
+        envMgr.launchInProfile(entry.userSerial, entry.packageName, entry.activityClassName)
+            .onSuccess {
+                viewModelScope.launch {
+                    repo.logSession("SPACE", "LAUNCH_PROFILE_APP", "${entry.userLabel}: ${entry.packageName}", "OK")
+                }
+            }
+            .onFailure {
+                _bannerMessage.value = it.message ?: "Tidak dapat membuka ${entry.label} di ${entry.userLabel}."
+            }
+    }
+
+    fun launchPackageInProfile(userSerial: Long, pkg: String) {
+        envMgr.launchPackageInProfile(userSerial, pkg)
+            .onSuccess {
+                viewModelScope.launch {
+                    repo.logSession("SPACE", "LAUNCH_PROFILE_APP", "Profil #$userSerial: $pkg", "OK")
+                }
+            }
+            .onFailure {
+                _bannerMessage.value = it.message ?: "Gagal membuka $pkg di Profil #$userSerial."
+            }
+    }
+
+    fun setManagedAppHidden(pkg: String, hidden: Boolean) {
+        if (pkg.isBlank()) {
+            _bannerMessage.value = "Masukkan package name terlebih dahulu."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            envMgr.setManagedAppHidden(pkg.trim(), hidden)
+                .onSuccess { ok ->
+                    val act = if (hidden) "disembunyikan" else "ditampilkan"
+                    repo.logSession("SPACE", "APP_VISIBILITY", "${pkg.trim()} -> $act ($ok)", if (ok) "OK" else "WARN")
+                    _bannerMessage.value = if (ok) "${pkg.trim()} berhasil $act." else "Sistem tidak mengubah status ${pkg.trim()}."
+                    refreshAll()
+                }
+                .onFailure {
+                    _bannerMessage.value = it.message
+                }
+        }
+    }
+
+    fun openUserSettings() {
+        envMgr.openUserSettings().onFailure { _bannerMessage.value = it.message }
+    }
+
+    fun openDeveloperSettings() {
+        envMgr.openDeveloperSettings().onFailure { _bannerMessage.value = it.message }
+    }
+
+    fun openAccountsSettings() {
+        envMgr.openAccountsSettings().onFailure { _bannerMessage.value = it.message }
+    }
+
+    fun logAdbCommandAction(action: String, detail: String) {
+        viewModelScope.launch {
+            repo.logSession("SPACE", action, detail, "OK")
         }
     }
 
     fun inspectProfile(profile: ProfileEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             val env = envMgr.inspect()
+            val entries = envMgr.listProfileAppEntries()
             _environment.value = env
-            _profileApps.value = envMgr.listProfileApps()
+            _profileAppEntries.value = entries
+            _profileApps.value = entries.map { "${it.userLabel}: ${it.label} (${it.packageName})" }
             repo.markProfileInspected(profile)
             repo.setActiveProfile(profile.id)
             repo.logSession("SPACE", "INSPECT_PROFILE", profile.profileName, "OK")
-            _bannerMessage.value = "Profil ${profile.profileName}: ${env.profileCount} user profile, ${_profileApps.value.size} entri aplikasi."
+            _bannerMessage.value = "Profil ${profile.profileName}: ${env.profileCount} user profile, ${entries.size} entri aplikasi."
         }
     }
 

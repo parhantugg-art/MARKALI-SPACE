@@ -37,6 +37,39 @@ data class DeviceInfoSnapshot(
     val environmentSummary: String
 )
 
+data class UserProfileInfo(
+    val serialNumber: Long,
+    val label: String,
+    val isCurrentProfile: Boolean,
+    val isQuietMode: Boolean,
+    val isRunning: Boolean,
+    val appCount: Int,
+    val hasWhatsApp: Boolean,
+    val hasWhatsAppBusiness: Boolean,
+    val isSecondaryManagedByDo: Boolean = false
+)
+
+data class ProfileAppEntry(
+    val userSerial: Long,
+    val userLabel: String,
+    val label: String,
+    val packageName: String,
+    val activityClassName: String,
+    val isCurrentProfile: Boolean
+)
+
+data class AdbUserCommandPlan(
+    val safeName: String,
+    val mode: String,
+    val installToolsCmd: String,
+    val pairConnectCmd: String,
+    val checkCapacityCmd: String,
+    val mainActionCmd: String,
+    val manageCmd: String,
+    val fullScript: String,
+    val note: String
+)
+
 data class EnvironmentSnapshot(
     val isManagedProfileOwner: Boolean,
     val isDeviceOwner: Boolean,
@@ -47,7 +80,11 @@ data class EnvironmentSnapshot(
     val canCreateManagedProfile: Boolean,
     val sdkCompatibilityNote: String,
     val managedPackages: List<String>,
-    val statusText: String
+    val statusText: String,
+    val supportsMultipleUsers: Boolean = false,
+    val hasOtherExistingProfile: Boolean = false,
+    val profiles: List<UserProfileInfo> = emptyList(),
+    val secondaryUsersCount: Int = 0
 )
 
 data class VpnRuntimeState(

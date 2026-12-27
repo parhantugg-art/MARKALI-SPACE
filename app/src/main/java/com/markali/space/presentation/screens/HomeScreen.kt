@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,7 +88,7 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text("MARKALI SPACE", style = MaterialTheme.typography.headlineSmall, color = MarkaliColors.EmeraldBright)
-                            Text("v${device.appVersionName} • Offline-First Environment Manager", style = MaterialTheme.typography.labelSmall)
+                            Text("v${device.appVersionName} • Multi-User & Environment Manager", style = MaterialTheme.typography.labelSmall)
                         }
                         IconButton(onClick = onRefresh) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = MarkaliColors.EmeraldBright)
@@ -132,7 +131,11 @@ fun HomeScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatusMiniCard(
                     title = "Environment",
-                    value = if (environment.isManagedProfileOwner || environment.isDeviceOwner) "Managed" else "${environment.profileCount} Profil",
+                    value = when {
+                        environment.isDeviceOwner -> "DO • ${environment.profileCount} User"
+                        environment.isManagedProfileOwner -> "Work Profile"
+                        else -> "${environment.profileCount} Profil"
+                    },
                     icon = Icons.Rounded.Workspaces,
                     active = environment.isManagedProfileOwner || environment.isDeviceOwner,
                     warn = environment.workProfileSupported && !environment.isManagedProfileOwner,
@@ -169,7 +172,7 @@ fun HomeScreen(
                     MenuTile("Application", "Daftar & launch app", Icons.Rounded.Apps, Modifier.weight(1f)) {
                         onNavigate(Destination.APPS, 0, null)
                     }
-                    MenuTile("Environment", "Managed Profile", Icons.Rounded.Workspaces, Modifier.weight(1f)) {
+                    MenuTile("Environment", "User Baru & Profil", Icons.Rounded.Workspaces, Modifier.weight(1f)) {
                         onNavigate(Destination.SPACE, null, null)
                     }
                 }
