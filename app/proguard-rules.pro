@@ -1,0 +1,8 @@
+-keep class com.markali.space.data.local.** { *; }
+-keep class com.markali.space.environment.MarkaliDeviceAdminReceiver { *; }
+-keep class com.markali.space.environment.ProvisioningModeActivity { *; }
+-keep class com.markali.space.environment.PolicyComplianceActivity { *; }
+-keep class com.markali.space.vpn.MarkaliVpnService { *; }
+-keep class com.markali.space.proxy.LocalProxyRelayService { *; }
+-dontwarn androidx.room.**
+-dontwarn kotlinx.coroutines.**
