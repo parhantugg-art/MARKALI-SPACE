@@ -26,6 +26,8 @@ class PolicyComplianceActivity : ComponentActivity() {
                 dpm.setProfileName(admin, "MARKALI SPACE")
                 @Suppress("DEPRECATION")
                 dpm.setProfileEnabled(admin)
+                dpm.clearUserRestriction(admin, android.os.UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
+                dpm.clearUserRestriction(admin, android.os.UserManager.DISALLOW_INSTALL_APPS)
             }
             setResult(RESULT_OK)
             setContent {
