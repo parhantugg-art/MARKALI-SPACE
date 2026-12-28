@@ -65,6 +65,9 @@ import com.markali.space.presentation.components.InfoLine
 import com.markali.space.presentation.components.MarkaliCard
 import com.markali.space.presentation.components.StatusPill
 import com.markali.space.presentation.theme.MarkaliColors
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
+import com.markali.space.catalog.WorkCatalogActivity
 
 private data class CloneCandidate(val label: String, val packageName: String, val defaultChecked: Boolean)
 
@@ -101,6 +104,8 @@ fun SpaceScreen(
     onSetAppHidden: (String, Boolean) -> Unit,
     onWipeWorkProfile: () -> Unit
 ) {
+    val context = LocalContext.current
+
     var showCreateLocal by remember { mutableStateOf(false) }
     var showNewUserWizard by remember { mutableStateOf(false) }
     var showWipeConfirm by remember { mutableStateOf(false) }
@@ -257,6 +262,15 @@ fun SpaceScreen(
                         Text("Akun & Work")
                     }
                 }
+                    Button(
+                        onClick = {
+                            context.startActivity(Intent(context, WorkCatalogActivity::class.java))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Text(" Katalog APK (Tanpa Gmail)")
+                    }
             }
         }
 
